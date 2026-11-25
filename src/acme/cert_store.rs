@@ -16,6 +16,11 @@ use crate::storage::{read_owned_file, write_atomic};
 
 pub const METADATA_SCHEMA_VERSION: u32 = 1;
 
+const PRIVKEY: &str = "privkey.pem";
+const CERT: &str = "cert.pem";
+const CHAIN: &str = "chain.pem";
+const FULLCHAIN: &str = "fullchain.pem";
+
 #[derive(Debug, Error)]
 pub enum CertStoreError {
     #[error("{path}: {source}")]
@@ -111,6 +116,22 @@ impl CertStore {
         self.certificates.join(id)
     }
 
+    pub fn fullchain_path(&self, id: &str) -> PathBuf {
+        self.certificate_dir(id).join(FULLCHAIN)
+    }
+
+    pub fn privkey_path(&self, id: &str) -> PathBuf {
+        self.certificate_dir(id).join(PRIVKEY)
+    }
+
+    /// Whether every PEM file of the certificate is present.
+    pub fn is_complete(&self, id: &str) -> bool {
+        let dir = self.certificate_dir(id);
+        [PRIVKEY, CERT, CHAIN, FULLCHAIN]
+            .iter()
+            .all(|name| dir.join(name).is_file())
+    }
+
     pub fn load_metadata(&self, id: &str) -> Result<Option<CertificateMetadata>, CertStoreError> {
         let dir = self.checked_certificate_dir(id)?;
         let path = dir.join("metadata.json");
@@ -165,10 +186,10 @@ impl CertStore {
             source,
         })?;
         let files: [(&str, &[u8]); 5] = [
-            ("privkey.pem", key_pem.as_bytes()),
-            ("cert.pem", cert_pem.as_bytes()),
-            ("chain.pem", rest_pem.as_bytes()),
-            ("fullchain.pem", chain_pem.as_bytes()),
+            (PRIVKEY, key_pem.as_bytes()),
+            (CERT, cert_pem.as_bytes()),
+            (CHAIN, rest_pem.as_bytes()),
+            (FULLCHAIN, chain_pem.as_bytes()),
             ("metadata.json", &metadata_json),
         ];
         let written = files

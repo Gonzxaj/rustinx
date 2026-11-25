@@ -79,8 +79,8 @@ pub(crate) async fn issue_with_clock(
         return Ok(());
     }
     let storage = Storage::open(data_dir)?;
-    let lock = lock_issuance(storage.root())?;
-    let challenges = storage.root().join("challenges/http-01");
+    let lock = lock_issuance(data_dir)?;
+    let challenges = storage.challenges_dir();
     // A previous process may have been killed before it could remove its responses.
     clear_challenges(&challenges)?;
     fs::DirBuilder::new()
@@ -91,9 +91,9 @@ pub(crate) async fn issue_with_clock(
             source,
         })?;
 
-    let journal = storage.root().join("state/cloudflare-dns.json");
+    let journal = storage.dns_journal_path();
     let mut dns = None;
-    let store = CertStore::new(storage.root());
+    let store = CertStore::new(data_dir);
     let result = tokio::select! {
         biased;
         () = shutdown.cancelled() => Err(IssueError::Cancelled),
@@ -185,9 +185,7 @@ async fn issue_all(
                 && metadata.domains == request.domains
                 && metadata.directory == settings.directory
                 && !needs_renewal(&metadata, timestamp, renew_before_secs)
-                && ["privkey.pem", "cert.pem", "chain.pem", "fullchain.pem"]
-                    .iter()
-                    .all(|name| store.certificate_dir(&request.id).join(name).is_file())
+                && store.is_complete(&request.id)
         });
         if reusable {
             info!(target: "rustinx::acme", certificate = %request.id, "existing certificate is current");

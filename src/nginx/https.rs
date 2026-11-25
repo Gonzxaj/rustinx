@@ -209,7 +209,7 @@ fn fingerprint(
         .iter()
         .filter(|request| request.https.is_some())
     {
-        fs::read(store.certificate_dir(&request.id).join("fullchain.pem"))?.hash(&mut hash);
+        fs::read(store.fullchain_path(&request.id))?.hash(&mut hash);
     }
     Ok(hash.finish())
 }
@@ -232,6 +232,15 @@ fn candidate_root(root: &str) -> Result<String, HttpsError> {
         return Err(HttpsError::UnsupportedConfig);
     }
     Ok(staged)
+}
+
+fn nginx_safe_path(path: &Path) -> Result<&str, HttpsError> {
+    path.to_str()
+        .filter(|path| {
+            path.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
+        })
+        .ok_or(HttpsError::InvalidPath)
 }
 
 fn render(
@@ -281,17 +290,13 @@ fn render(
         }) {
             return Err(HttpsError::MissingCertificate(request.id.clone()));
         }
-        let cert = store.certificate_dir(&request.id);
-        let cert = cert
-            .to_str()
-            .filter(|path| {
-                path.bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
-            })
-            .ok_or(HttpsError::InvalidPath)?;
+        let chain = store.fullchain_path(&request.id);
+        let chain = nginx_safe_path(&chain)?;
+        let key = store.privkey_path(&request.id);
+        let key = nginx_safe_path(&key)?;
         writeln!(
             servers,
-            "server {{\n    listen 443 ssl;\n    server_name {};\n    ssl_certificate {cert}/fullchain.pem;\n    ssl_certificate_key {cert}/privkey.pem;\n    include {};\n}}",
+            "server {{\n    listen 443 ssl;\n    server_name {};\n    ssl_certificate {chain};\n    ssl_certificate_key {key};\n    include {};\n}}",
             request.domains.join(" "),
             https.include.display()
         ).expect("writing to String");

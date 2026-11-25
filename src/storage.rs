@@ -66,8 +66,12 @@ impl Storage {
         })
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
+    pub fn challenges_dir(&self) -> PathBuf {
+        self.root.join("challenges/http-01")
+    }
+
+    pub fn dns_journal_path(&self) -> PathBuf {
+        self.root.join("state/cloudflare-dns.json")
     }
 
     pub fn state_path(&self) -> PathBuf {

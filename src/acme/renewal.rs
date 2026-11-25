@@ -12,15 +12,14 @@ use tracing::{debug, info, warn};
 use super::certificates::{CertificatesConfig, CertificatesError, RenewalSettings, config_path};
 use super::{IssueError, issue_with_clock};
 use crate::config::Config;
-use crate::nginx::https::{self, HttpsError};
 use crate::storage::{StorageError, read_owned_file, write_atomic};
 
 #[derive(Debug, Error)]
 enum RenewalError {
     #[error(transparent)]
     Issue(#[from] IssueError),
-    #[error(transparent)]
-    Https(#[from] HttpsError),
+    #[error("{0}")]
+    Apply(Box<dyn std::error::Error + Send + Sync>),
     #[error(transparent)]
     Config(#[from] CertificatesError),
     #[error(transparent)]
@@ -81,7 +80,12 @@ fn recover_retry(path: &Path, now: u64) -> Result<Retry, RenewalError> {
     }
 }
 
-pub(crate) async fn run(config: &Config, shutdown: CancellationToken) {
+/// `apply` runs after each successful issuance check, so the caller decides what a renewal changes.
+pub(crate) async fn run<A, F>(config: &Config, shutdown: CancellationToken, apply: A)
+where
+    A: Fn(Config, CertificatesConfig) -> F,
+    F: Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+{
     let path = config_path();
     if !path.is_absolute() {
         warn!(target: "rustinx::renewal", error = %RenewalError::RelativePath, "automatic renewal unavailable");
@@ -113,7 +117,7 @@ pub(crate) async fn run(config: &Config, shutdown: CancellationToken) {
                 if retry.next_attempt_unix > now {
                     retry.next_attempt_unix - now
                 } else {
-                    let result = renew(config, &requests, &shutdown, policy).await;
+                    let result = renew(config, &requests, &shutdown, policy, &apply).await;
                     if shutdown.is_cancelled() {
                         return;
                     }
@@ -157,12 +161,17 @@ fn save_retry(path: &Path, retry: &Retry) -> Result<(), RenewalError> {
     Ok(())
 }
 
-async fn renew(
+async fn renew<A, F>(
     config: &Config,
     requests: &CertificatesConfig,
     shutdown: &CancellationToken,
     policy: RenewalSettings,
-) -> Result<(), RenewalError> {
+    apply: &A,
+) -> Result<(), RenewalError>
+where
+    A: Fn(Config, CertificatesConfig) -> F,
+    F: Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+{
     issue_with_clock(
         &config.data_dir,
         requests,
@@ -171,8 +180,10 @@ async fn renew(
         SystemTime::now,
     )
     .await?;
-    if !shutdown.is_cancelled() && https::requested(requests) {
-        https::apply_if_changed(config, requests).await?;
+    if !shutdown.is_cancelled() {
+        apply(config.clone(), requests.clone())
+            .await
+            .map_err(RenewalError::Apply)?;
     }
     Ok(())
 }

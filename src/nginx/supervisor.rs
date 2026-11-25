@@ -12,6 +12,7 @@ use tracing::{debug, error, info, warn};
 
 use super::{Nginx, NginxError, NginxProcess};
 use super::{health, https};
+use crate::acme::certificates::CertificatesConfig;
 use crate::acme::renewal;
 use crate::config::Config;
 use crate::storage::{Storage, StorageError};
@@ -105,7 +106,15 @@ pub async fn run(config: &Config, shutdown: CancellationToken) -> Result<(), Sup
     let mut worker = tokio::spawn({
         let config = config.clone();
         let shutdown = worker_shutdown.clone();
-        async move { renewal::run(&config, shutdown).await }
+        async move {
+            renewal::run(&config, shutdown, |config: Config, requests: CertificatesConfig| async move {
+                if https::requested(&requests) {
+                    https::apply_if_changed(&config, &requests).await?;
+                }
+                Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+            })
+            .await
+        }
     });
     let result = tokio::select! {
         status = process.wait() => {
